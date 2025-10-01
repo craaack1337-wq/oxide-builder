@@ -1,0 +1,191 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Oxide Builder — iPad Friendly</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <style>
+    body { margin:0; overflow:hidden; font-family: sans-serif; }
+    #ui { position: absolute; top:8px; left:8px; z-index:10; background:rgba(255,255,255,0.85); padding:8px; border-radius:8px;}
+    button { margin:4px; padding:6px 8px; font-size:14px; }
+    /* joystick */
+    #joypad { position: absolute; left:12px; bottom:12px; width:120px; height:120px; z-index:11; touch-action:none; }
+    #joyBase { position:absolute; width:100%; height:100%; background:rgba(0,0,0,0.15); border-radius:50%; }
+    #joyKnob { position:absolute; left:30%; top:30%; width:40%; height:40%; background:rgba(0,0,0,0.35); border-radius:50%; }
+    /* action buttons */
+    #actions { position:absolute; right:12px; bottom:12px; z-index:11; display:flex; flex-direction:column; gap:8px; }
+    .actBtn { padding:12px; border-radius:8px; background:rgba(255,255,255,0.9); box-shadow:0 2px 4px rgba(0,0,0,0.2); font-weight:600; }
+    #exportLink { display:none; }
+  </style>
+</head>
+<body>
+<div id="ui">
+  <button id="addWall">Add Wall</button>
+  <button id="addFloor">Add Floor</button>
+  <button id="export">Export JSON</button>
+  Grid: <input id="grid" type="number" value="1" step="0.1" style="width:60px">
+</div>
+
+<div id="joypad" aria-hidden="true">
+  <div id="joyBase"></div>
+  <div id="joyKnob"></div>
+</div>
+<div id="actions">
+  <button class="actBtn" id="rotLeft">⟲</button>
+  <button class="actBtn" id="rotRight">⟳</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.154.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.154.0/examples/js/controls/PointerLockControls.js"></script>
+<script>
+/* -- Scene setup (same as before) -- */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa0d0ff);
+const cam = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+cam.position.set(0,1.6,5);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const light = new THREE.DirectionalLight(0xffffff, 0.9);
+light.position.set(5,10,7);
+scene.add(light);
+scene.add(new THREE.AmbientLight(0x404040));
+
+const gridHelper = new THREE.GridHelper(50, 50, 0x444444, 0x888888);
+scene.add(gridHelper);
+
+const controls = new THREE.PointerLockControls(cam, renderer.domElement);
+scene.add(controls.getObject());
+
+// ground
+const groundGeo = new THREE.PlaneGeometry(200,200);
+const groundMat = new THREE.MeshStandardMaterial({color:0x6ea06e});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI/2;
+scene.add(ground);
+
+// storage
+let blocks = [];
+
+// helpers
+function snap(v, grid) { return Math.round(v / grid) * grid; }
+
+function createBlock(type, x,y,z, sx,sy,sz) {
+  const geo = new THREE.BoxGeometry(sx,sy,sz);
+  const mat = new THREE.MeshStandardMaterial({color: type==='wall' ? 0x8b5a2b : 0xcccccc});
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  scene.add(m);
+  blocks.push({type,x,y,z,sx,sy,sz});
+}
+
+/* UI handlers */
+document.getElementById('addWall').onclick = () => {
+  const g = parseFloat(document.getElementById('grid').value);
+  const dir = cam.getWorldDirection(new THREE.Vector3());
+  createBlock('wall',
+    snap(cam.position.x + dir.x*2, g),
+    1,
+    snap(cam.position.z + dir.z*2, g),
+    g,2,0.2);
+};
+document.getElementById('addFloor').onclick = () => {
+  const g = parseFloat(document.getElementById('grid').value);
+  const dir = cam.getWorldDirection(new THREE.Vector3());
+  createBlock('floor',
+    snap(cam.position.x + dir.x*2, g),
+    0.05,
+    snap(cam.position.z + dir.z*2, g),
+    g,0.1,g);
+};
+document.getElementById('export').onclick = () => {
+  const data = JSON.stringify(blocks, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'plan.json'; a.click();
+};
+
+/* rotation */
+document.getElementById('rotLeft').onclick = ()=> { cam.rotation.y += Math.PI/2 * 0.25; };
+document.getElementById('rotRight').onclick = ()=> { cam.rotation.y -= Math.PI/2 * 0.25; };
+
+/* Movement: touch joystick */
+const joyPad = document.getElementById('joypad');
+const knob = document.getElementById('joyKnob');
+let touchId = null;
+let joyCX = joyPad.clientWidth/2, joyCY = joyPad.clientHeight/2;
+let joyX = 0, joyY = 0;
+
+function updateKnob() {
+  const max = joyPad.clientWidth*0.35;
+  knob.style.left = (50 + (joyX/max)*50) + '%';
+  knob.style.top = (50 + (joyY/max)*50) + '%';
+}
+joyPad.addEventListener('touchstart', (e)=>{
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  touchId = t.identifier;
+  const r = joyPad.getBoundingClientRect();
+  joyCX = r.left + r.width/2;
+  joyCY = r.top + r.height/2;
+  joyX = t.clientX - joyCX;
+  joyY = t.clientY - joyCY;
+  updateKnob();
+});
+joyPad.addEventListener('touchmove', (e)=>{
+  e.preventDefault();
+  for(const t of e.changedTouches) if(t.identifier===touchId) {
+    joyX = t.clientX - joyCX;
+    joyY = t.clientY - joyCY;
+    const max = joyPad.clientWidth*0.35;
+    if (joyX > max) joyX = max; if (joyX < -max) joyX = -max;
+    if (joyY > max) joyY = max; if (joyY < -max) joyY = -max;
+    updateKnob();
+  }
+});
+joyPad.addEventListener('touchend', (e)=>{ touchId = null; joyX = 0; joyY = 0; updateKnob(); });
+
+/* fallback: tap to lock pointer for desktop-like control */
+renderer.domElement.addEventListener('click', ()=> {
+  if (!controls.isLocked) {
+    try { controls.lock(); } catch(e) {}
+  }
+});
+
+/* animate & movement application */
+let prevTime = performance.now();
+function animate() {
+  requestAnimationFrame(animate);
+  const time = performance.now();
+  const delta = (time - prevTime)/1000;
+  prevTime = time;
+
+  // apply joystick to movement relative to camera
+  const forward = - (joyY/ (joyPad.clientWidth*0.35)); // up -> positive forward
+  const right = (joyX/ (joyPad.clientWidth*0.35));
+
+  if (Math.abs(forward) > 0.05 || Math.abs(right) > 0.05) {
+    // compute move vector in world space
+    const moveSpeed = 3.0;
+    const dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    dir.y = 0; dir.normalize();
+    const rightVec = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), dir).normalize().negate();
+    cam.position.addScaledVector(dir, forward * moveSpeed * delta);
+    cam.position.addScaledVector(rightVec, right * moveSpeed * delta);
+  }
+
+  renderer.render(scene, cam);
+}
+animate();
+
+/* resize */
+window.addEventListener('resize', ()=> {
+  cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
